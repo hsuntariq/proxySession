@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Start / End Session</title>
+  <script src="https://code.jquery.com/jquery-3.7.0.min.js"></script>
+  <style>
+    :root{--accent:#0066cc;--muted:#666}
+    body{font-family:Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial; background:#f6f8fb; color:#111; padding:30px}
+    .card{background:#fff;border-radius:12px;padding:22px;box-shadow:0 6px 18px rgba(16,24,40,0.08);max-width:720px;margin:0 auto}
+    h1{font-size:20px;margin:0 0 14px}
+    .row{display:flex;gap:16px;flex-wrap:wrap}
+    .col{flex:1 1 220px;min-width:220px}
+    label{display:block;font-size:13px;margin-bottom:6px;color:var(--muted)}
+    input[type=text], input[type=date]{width:100%;padding:10px;border:1px solid #e6e9ef;border-radius:8px;font-size:14px}
+    .buttons{display:flex;gap:10px;margin-top:14px}
+    button{padding:10px 14px;border-radius:8px;border:0;background:var(--accent);color:#fff;cursor:pointer}
+    button.ghost{background:#eef2ff;color:var(--accent);border:1px solid #d7e1ff}
+    .small{font-size:13px;color:var(--muted)}
+    #timeCircles{margin-top:16px;padding:12px;background:#fbfbff;border-radius:8px;border:1px dashed #e6ecff}
+    #elaspedTime{margin-top:12px;font-weight:600}
+    .loading-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.25);display:none;align-items:center;justify-content:center;z-index:9999}
+    .loading-overlay.show{display:flex}
+    .chip{display:inline-block;padding:6px 10px;border-radius:999px;background:#f1f5f9;color:#0f172a;font-size:13px}
+    @media(max-width:640px){.row{flex-direction:column}.col{min-width:unset}}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Start / End Lecture Session</h1>
+    <p class="small">Enter date, batch ID, and lecture ID, then press <strong>Start Session</strong>. This demo forces a 2-hour session.</p>
+
+    <div class="row" style="margin-top:12px">
+      <div class="col">
+        <label for="getDate">Date</label>
+        <input id="getDate" type="date" />
+      </div>
+      <div class="col">
+        <label for="batches">Batch ID</label>
+        <input id="batches" type="text" placeholder="Enter Batch ID" />
+      </div>
+      <div class="col">
+        <label for="lecture_id">Lecture ID</label>
+        <input id="lecture_id" type="text" placeholder="Enter Lecture ID" />
+      </div>
+    </div>
+
+    <div class="buttons">
+      <button id="startSession">Start Session</button>
+      <button id="endSessionBtn" class="ghost">End Session</button>
+      <button id="joinMeeting" class="ghost">Join Meeting</button>
+      <span class="chip" id="currentInfo">No session started</span>
+    </div>
+
+    <div id="timeCircles" class="d-none" style="display:none">
+      <strong>Session will end at:</strong>
+      <div id="add_timer"></div>
+    </div>
+
+    <div id="elaspedTime" class="d-none" style="display:none">Elapsed time will show here</div>
+  </div>
+
+  <div class="loading-overlay" id="loadingOverlay"><div class="chip">Loading...</div></div>
+
+  <script>
+    function start_session(endTimeStr){
+      $('#add_timer').text(endTimeStr);
+      $('#timeCircles').show();
+      $('#endSessionBtn').show();
+      $('#startSession').hide();
+      $('#currentInfo').text('Session started (ends at ' + endTimeStr + ')');
+    }
+
+    function setLoading(show){ $('#loadingOverlay').toggleClass('show', !!show); }
+
+    function startSessionAjax(){
+      var date = $('#getDate').val();
+      var batch = $('#batches').val();
+      var lecture_id = $('#lecture_id').val();
+      if(!lecture_id || !batch){ alert('Please enter both Batch ID and Lecture ID'); return; }
+
+      setLoading(true);
+
+      $.ajax({
+        url: 'http://localhost:5000/api/startSession',
+        type: 'GET',
+        data: { date: date, batch: batch, lecture_id: lecture_id },
+        success: function(resp){
+          if(resp && resp.status === 200 && resp.session && resp.session.length > 0){
+            var timeStr = resp.session[0].association_details.day_date + ' ' + resp.session[0].association_details.end_time;
+            var dateObj = new Date(timeStr);
+            dateObj.setHours(dateObj.getHours() + 2); // Force 2 hrs
+
+            var formatted = dateObj.getFullYear() + '-' +
+                            String(dateObj.getMonth()+1).padStart(2,'0') + '-' +
+                            String(dateObj.getDate()).padStart(2,'0') + ' ' +
+                            String(dateObj.getHours()).padStart(2,'0') + ':' +
+                            String(dateObj.getMinutes()).padStart(2,'0') + ':' +
+                            String(dateObj.getSeconds()).padStart(2,'0');
+
+            localStorage.setItem('lecture_id', lecture_id);
+            localStorage.setItem('batch', batch);
+            start_session(formatted);
+          } else {
+            alert('Lecture not found or server error');
+          }
+          setLoading(false);
+        },
+        error: function(err){ console.error(err); setLoading(false); alert('Network error'); }
+      });
+    }
+
+    function endSessionAjax(){
+      var lecture_id = localStorage.getItem('lecture_id');
+      if(!lecture_id){ alert('No active lecture'); return; }
+      setLoading(true);
+      $.ajax({
+        url: 'http://localhost:5000/api/endSession',
+        type: 'GET',
+        data: { lecture_id: lecture_id },
+        success: function(resp){
+          if(resp && resp.status === 200 && resp.session && resp.session.length > 0){
+            $('#timeCircles').hide();
+            $('#endSessionBtn').hide();
+            $('#elaspedTime').show().text(resp.elapsed_time || 'N/A');
+            $('#currentInfo').text('Session ended');
+            $('#startSession').show();
+          } else {
+            alert('Error ending session');
+          }
+          setLoading(false);
+        },
+        error: function(err){ console.error(err); setLoading(false); alert('Network error'); }
+      });
+    }
+
+    $(function(){
+      $('#startSession').click(function(e){ e.preventDefault(); startSessionAjax(); });
+      $('#endSessionBtn').click(function(e){ e.preventDefault(); endSessionAjax(); });
+      $('#joinMeeting').click(function(){ alert('Join meeting logic here'); });
+
+      // Restore saved IDs
+      if(localStorage.getItem('lecture_id')) $('#lecture_id').val(localStorage.getItem('lecture_id'));
+      if(localStorage.getItem('batch')) $('#batches').val(localStorage.getItem('batch'));
+    });
+  </script>
+</body>
+</html>
